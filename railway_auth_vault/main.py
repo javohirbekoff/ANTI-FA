@@ -309,6 +309,7 @@ async def login_page(request: Request):
     if verify_session_cookie(request.cookies.get(SESSION_COOKIE_NAME)):
         return RedirectResponse(url="/dashboard", status_code=302)
     return templates.TemplateResponse(
+        request,
         "login.html",
         {
             "request": request,
@@ -452,6 +453,7 @@ async def dashboard(request: Request):
         ).fetchall()
 
     return templates.TemplateResponse(
+        request,
         "dashboard.html",
         {
             "request": request,
