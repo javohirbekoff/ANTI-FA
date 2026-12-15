@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auth Vault — Kirish</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; min-height: 100vh; background: #0b1020; color: #e5e7eb; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 440px; background: #121a30; border: 1px solid #243052; border-radius: 16px; padding: 28px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+    h1 { margin: 0 0 6px; font-size: 22px; color: #fff; }
+    p.sub { margin: 0 0 20px; font-size: 13px; color: #9ca3af; line-height: 1.5; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+    .tab { flex: 1; padding: 9px; border-radius: 10px; border: 1px solid #28365c; background: #0d1426; color: #cbd5e1; cursor: pointer; font-weight: 600; font-size: 13px; }
+    .tab.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 6px; margin-top: 12px; }
+    input { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid #2b3a63; background: #0b1120; color: #fff; font-size: 14px; }
+    input:focus { outline: none; border-color: #3b82f6; }
+    button.btn { width: 100%; margin-top: 16px; padding: 12px; border: none; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+    button.btn:hover { background: #1d4ed8; }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; display: none; }
+    .msg.ok { display: block; background: rgba(16, 185, 129, .15); border: 1px solid rgba(16, 185, 129, .4); color: #6ee7b7; }
+    .msg.err { display: block; background: rgba(239, 68, 68, .15); border: 1px solid rgba(239, 68, 68, .4); color: #fca5a5; }
+    .warn { margin-top: 14px; font-size: 12px; color: #fbbf24; background: rgba(245, 158, 11, .1); border: 1px solid rgba(245, 158, 11, .3); padding: 10px; border-radius: 10px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Personal Auth Vault</h1>
+    <p class="sub">Telegram akkauntlarni shaxsiy emailga bog‘lash va raqam yo‘qolganda kirish kodi yaratish portali.</p>
+
+    {% if not smtp_configured %}
+      <div class="warn">Diqqat: Railway Variables da SMTP sozlamalari hali to‘ldirilmagan. OTP yuborish uchun <b>SMTP_HOST</b>, <b>SMTP_USER</b> va <b>SMTP_PASS</b> ni kiriting.</div>
+    {% endif %}
+
+    <div class="tabs">
+      <button type="button" class="tab active" id="tabOtp" onclick="switchTab('otp')">Email + OTP</button>
+      <button type="button" class="tab" id="tabBackup" onclick="switchTab('backup')">Zaxira kod</button>
+    </div>
+
+    <div id="paneOtp">
+      <label>Shaxsiy Email</label>
+      <input type="email" id="loginEmail" value="{{ allowed_emails[0] if allowed_emails else '' }}" placeholder="name@gmail.com" required />
+
+      {% if master_password_configured %}
+      <label>Master Parol</label>
+      <input type="password" id="masterPassword" placeholder="Master parolni kiriting" required />
+      {% endif %}
+
+      <button type="button" class="btn" onclick="sendLoginOtp()">Emailga 6 xonali kod yuborish</button>
+
+      <div id="otpVerifyBox" class="hidden">
+        <label>Emailga kelgan 6 xonali kod</label>
+        <input type="text" id="loginOtpCode" maxlength="6" placeholder="123456" />
+        <button type="button" class="btn" onclick="verifyLoginOtp()">Tasdiqlash va kirish</button>
+      </div>
+    </div>
+
+    <div id="paneBackup" class="hidden">
+      <label>Shaxsiy Email</label>
+      <input type="email" id="backupEmail" value="{{ allowed_emails[0] if allowed_emails else '' }}" placeholder="name@gmail.com" />
+      <label>Zaxira (Backup) kod</label>
+      <input type="text" id="backupCode" placeholder="BK-1234-ABCD" />
+      <button type="button" class="btn" onclick="loginWithBackup()">Zaxira kod bilan kirish</button>
+    </div>
+
+    <div id="statusMsg" class="msg"></div>
+  </div>
+
+  <script>
+    function showMsg(text, isOk) {
+      const el = document.getElementById("statusMsg");
+      el.textContent = text;
+      el.className = "msg " + (isOk ? "ok" : "err");
+    }
+    function switchTab(mode) {
+      document.getElementById("tabOtp").classList.toggle("active", mode === "otp");
+      document.getElementById("tabBackup").classList.toggle("active", mode === "backup");
+      document.getElementById("paneOtp").classList.toggle("hidden", mode !== "otp");
+      document.getElementById("paneBackup").classList.toggle("hidden", mode !== "backup");
+    }
+    async function sendLoginOtp() {
+      const fd = new FormData();
+      fd.append("email", document.getElementById("loginEmail").value);
+      const mp = document.getElementById("masterPassword");
+      if (mp) fd.append("master_password", mp.value);
+      const res = await fetch("/auth/request-login-otp", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) return showMsg(data.detail || "Xatolik", false);
+      document.getElementById("otpVerifyBox").classList.remove("hidden");
+      showMsg(data.message, true);
+    }
+    async function verifyLoginOtp() {
+      const fd = new FormData();
+      fd.append("email", document.getElementById("loginEmail").value);
+      fd.append("otp_code", document.getElementById("loginOtpCode").value);
+      const res = await fetch("/auth/verify-login-otp", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) return showMsg(data.detail || "Xatolik", false);
+      showMsg(data.message, true);
+      window.location.href = data.redirect_url;
+    }
+    async function loginWithBackup() {
+      const fd = new FormData();
+      fd.append("email", document.getElementById("backupEmail").value);
+      fd.append("backup_code", document.getElementById("backupCode").value);
+      const res = await fetch("/auth/backup-login", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) return showMsg(data.detail || "Xatolik", false);
+      showMsg(data.message, true);
+      window.location.href = data.redirect_url;
+    }
+  </script>
+</body>
+</html>

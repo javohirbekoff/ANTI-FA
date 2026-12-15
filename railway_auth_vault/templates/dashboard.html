@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auth Vault — Boshqaruv paneli</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: #0b1020; color: #e5e7eb; }
+    header { background: #11182c; border-bottom: 1px solid #222e4d; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .brand { font-weight: 700; font-size: 18px; color: #fff; }
+    .user-pill { font-size: 13px; color: #93c5fd; background: rgba(59,130,246,.12); border: 1px solid rgba(59,130,246,.35); padding: 6px 12px; border-radius: 999px; }
+    .container { max-width: 1120px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+    .card { background: #121a30; border: 1px solid #243052; border-radius: 14px; padding: 20px; }
+    .full { grid-column: 1 / -1; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #fff; }
+    label { display: block; font-size: 12px; color: #cbd5e1; margin-top: 10px; margin-bottom: 4px; }
+    input, select { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid #2a3961; background: #0b1120; color: #fff; font-size: 14px; }
+    button { margin-top: 12px; padding: 10px 14px; border-radius: 9px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #1e293b; border: 1px solid #334155; }
+    button.secondary:hover { background: #334155; }
+    button.danger { background: #991b1b; }
+    button.danger:hover { background: #b91c1c; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #1e2947; }
+    th { color: #94a3b8; font-weight: 600; }
+    .code-box { margin-top: 12px; padding: 14px; border-radius: 10px; background: #070c18; border: 1px dashed #3b82f6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 18px; color: #6ee7b7; letter-spacing: 1px; word-break: break-all; }
+    .notice { margin-top: 10px; font-size: 13px; color: #a5f3fc; }
+    .backup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
+    .b-item { background: #0b1120; border: 1px solid #243052; padding: 8px 10px; border-radius: 8px; font-family: monospace; font-size: 12px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Personal Auth & Recovery Vault</div>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span class="user-pill">{{ user_email }}</span>
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" class="secondary" style="margin:0;">Chiqish</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <h2>1. Telegram akkauntni Emailga bog‘lash</h2>
+      <label>Akkaunt nomi (Label)</label>
+      <input type="text" id="linkLabel" placeholder="Masalan: Asosiy Telegram" />
+
+      <label>Telegram User ID (raqam)</label>
+      <input type="number" id="linkTgId" placeholder="123456789" />
+
+      <label>Telegram @username (ixtiyoriy)</label>
+      <input type="text" id="linkTgUser" placeholder="username" />
+
+      <label>Bog‘lanadigan Email</label>
+      <input type="email" id="linkEmail" value="{{ user_email }}" />
+
+      <button type="button" onclick="requestLinkOtp()">Emailga tasdiqlash kodi yuborish</button>
+
+      <div id="linkOtpSection" class="hidden">
+        <label>Emailga kelgan 6 xonali kod</label>
+        <input type="text" id="linkOtpCode" maxlength="6" placeholder="6 xonali kod" />
+        <button type="button" onclick="confirmLinkOtp()">Bog‘lashni tasdiqlash</button>
+      </div>
+      <div id="linkMsg" class="notice"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Kirish / Tiklash kodi generatsiyasi ({{ recovery_expire_min }} daqiqa)</h2>
+      <label>Bog‘langan Telegram akkauntni tanlang</label>
+      <select id="recoveryAccountSelect">
+        {% for acc in accounts %}
+          <option value="{{ acc.id }}">{{ acc.label }} — ID: {{ acc.telegram_user_id }} ({{ acc.linked_email }})</option>
+        {% endfor %}
+      </select>
+
+      <button type="button" onclick="requestRecoveryOtp()">Emailga tiklash OTP yuborish</button>
+
+      <div id="recoveryOtpSection" class="hidden">
+        <input type="hidden" id="recoveryTargetEmail" />
+        <label>Emailga kelgan OTP kod</label>
+        <input type="text" id="recoveryOtpCode" maxlength="6" placeholder="6 xonali kod" />
+        <button type="button" onclick="generateRecoveryCode()">Bir martalik kirish kodini yaratish</button>
+      </div>
+
+      <div id="recoveryMsg" class="notice"></div>
+      <div id="generatedCodeBox" class="code-box hidden"></div>
+    </div>
+
+    <div class="card full">
+      <h2>3. Bog‘langan Telegram akkauntlar</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Nomi</th>
+            <th>Telegram ID</th>
+            <th>Username</th>
+            <th>Email</th>
+            <th>Holat</th>
+            <th>Amal</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for acc in accounts %}
+          <tr>
+            <td>{{ acc.label }}</td>
+            <td><code>{{ acc.telegram_user_id }}</code></td>
+            <td>{% if acc.telegram_username %}@{{ acc.telegram_username }}{% else %}—{% endif %}</td>
+            <td>{{ acc.linked_email }}</td>
+            <td>{% if acc.is_verified %}Tasdiqlangan{% else %}Kutilmoqda{% endif %}</td>
+            <td>
+              <form method="post" action="/accounts/delete/{{ acc.id }}" style="margin:0;">
+                <button type="submit" class="danger" style="margin:0; padding:6px 10px;">O‘chirish</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6">Hali Telegram akkaunt bog‘lanmagan.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card full">
+      <h2>4. Offline Zaxira (Backup) kodlar</h2>
+      <p style="margin:0; font-size:13px; color:#94a3b8;">Emailga ham vaqtincha kira olmay qolsangiz, tizimga kirish uchun 8 ta bir martalik kod. Yangi kodlar yaratilganda avvalgilar o‘chiriladi — ularni xavfsiz joyga yozib qo‘ying.</p>
+      <button type="button" class="secondary" onclick="regenBackupCodes()">Yangi 8 ta zaxira kod yaratish</button>
+      <div id="newBackupList" class="backup-grid"></div>
+      <table>
+        <thead>
+          <tr>
+            <th>Nomi</th>
+            <th>Holat</th>
+            <th>Ishlatilgan vaqt</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in backup_codes %}
+          <tr>
+            <td>{{ b.code_label }}</td>
+            <td>{% if b.is_used %}Ishlatilgan{% else %}Faol{% endif %}</td>
+            <td>{{ b.used_at or '—' }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3">Hali zaxira kodlar yaratilmagan.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card full">
+      <h2>5. Oxirgi xavfsizlik jurnali (Audit Logs)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Vaqt (UTC)</th>
+            <th>Hodisa</th>
+            <th>Email</th>
+            <th>TG ID</th>
+            <th>IP</th>
+            <th>Tafsilot</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in audit_logs %}
+          <tr>
+            <td>{{ log.created_at }}</td>
+            <td><code>{{ log.event_type }}</code></td>
+            <td>{{ log.email or '—' }}</td>
+            <td>{{ log.telegram_user_id or '—' }}</td>
+            <td>{{ log.ip_address }}</td>
+            <td>{{ log.details }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function requestLinkOtp() {
+      const fd = new FormData();
+      fd.append("label", document.getElementById("linkLabel").value);
+      fd.append("telegram_user_id", document.getElementById("linkTgId").value);
+      fd.append("telegram_username", document.getElementById("linkTgUser").value);
+      fd.append("email", document.getElementById("linkEmail").value);
+      const res = await fetch("/accounts/request-link-otp", { method: "POST", body: fd });
+      const data = await res.json();
+      document.getElementById("linkMsg").textContent = data.message || data.detail;
+      if (res.ok) document.getElementById("linkOtpSection").classList.remove("hidden");
+    }
+    async function confirmLinkOtp() {
+      const fd = new FormData();
+      fd.append("email", document.getElementById("linkEmail").value);
+      fd.append("otp_code", document.getElementById("linkOtpCode").value);
+      const res = await fetch("/accounts/confirm-link-otp", { method: "POST", body: fd });
+      const data = await res.json();
+      document.getElementById("linkMsg").textContent = data.message || data.detail;
+      if (res.ok) setTimeout(() => window.location.reload(), 700);
+    }
+    async function requestRecoveryOtp() {
+      const sel = document.getElementById("recoveryAccountSelect");
+      if (!sel.value) return alert("Avval tasdiqlangan akkaunt qo'shing.");
+      const fd = new FormData();
+      fd.append("account_id", sel.value);
+      const res = await fetch("/recovery/request-otp", { method: "POST", body: fd });
+      const data = await res.json();
+      document.getElementById("recoveryMsg").textContent = data.message || data.detail;
+      if (res.ok) {
+        document.getElementById("recoveryTargetEmail").value = data.email;
+        document.getElementById("recoveryOtpSection").classList.remove("hidden");
+      }
+    }
+    async function generateRecoveryCode() {
+      const fd = new FormData();
+      fd.append("email", document.getElementById("recoveryTargetEmail").value);
+      fd.append("otp_code", document.getElementById("recoveryOtpCode").value);
+      const res = await fetch("/recovery/generate-code", { method: "POST", body: fd });
+      const data = await res.json();
+      document.getElementById("recoveryMsg").textContent = data.message || data.detail;
+      if (res.ok) {
+        const box = document.getElementById("generatedCodeBox");
+        box.classList.remove("hidden");
+        box.textContent = data.recovery_code + "  (TG ID: " + data.telegram_user_id + ")";
+      }
+    }
+    async function regenBackupCodes() {
+      if (!confirm("Yangi 8 ta zaxira kod yaratilsinmi? Eskilari o'chiriladi.")) return;
+      const res = await fetch("/backup-codes/regenerate", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || "Xatolik");
+      const grid = document.getElementById("newBackupList");
+      grid.innerHTML = "";
+      data.codes.forEach(c => {
+        const div = document.createElement("div");
+        div.className = "b-item";
+        div.textContent = c;
+        grid.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>
