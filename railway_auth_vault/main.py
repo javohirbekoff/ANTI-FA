@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -63,11 +64,12 @@ app = FastAPI(title="Personal Telegram + Email Recovery Vault")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
-async def open_db() -> aiosqlite.Connection:
-    conn = await aiosqlite.connect(DB_PATH, timeout=30)
-    await conn.execute("PRAGMA busy_timeout = 30000;")
-    await conn.execute("PRAGMA journal_mode = WAL;")
-    return conn
+@asynccontextmanager
+async def open_db():
+    async with aiosqlite.connect(DB_PATH, timeout=30) as conn:
+        await conn.execute("PRAGMA busy_timeout = 30000;")
+        await conn.execute("PRAGMA journal_mode = WAL;")
+        yield conn
 
 
 def sha256_hex(value: str) -> str:
@@ -339,12 +341,12 @@ async def request_login_otp(
 
     if MASTER_PASSWORD_HASH:
         if not hmac.compare_digest(sha256_hex(master_password), MASTER_PASSWORD_HASH):
-            async with await open_db() as db:
+            async with open_db() as db:
                 await write_audit_log(db, request, "bad_master_password", email=email_norm)
                 await db.commit()
             raise HTTPException(status_code=401, detail="Master parol noto'g'ri.")
 
-    async with await open_db() as db:
+    async with open_db() as db:
         ok, msg = await create_and_send_otp(
             db=db,
             request=request,
@@ -364,7 +366,7 @@ async def verify_login_otp(
     otp_code: str = Form(...),
 ):
     email_norm = email.strip().lower()
-    async with await open_db() as db:
+    async with open_db() as db:
         ok, msg, _ = await verify_latest_otp(db, request, email_norm, "vault_login", otp_code)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
@@ -395,7 +397,7 @@ async def backup_login(
         raise HTTPException(status_code=403, detail="Ruxsat etilmagan email.")
 
     code_hash = sha256_hex(backup_code.strip().upper())
-    async with await open_db() as db:
+    async with open_db() as db:
         cursor = await db.execute(
             "SELECT id FROM backup_codes WHERE code_hash = ? AND is_used = 0",
             (code_hash,),
@@ -430,7 +432,7 @@ async def backup_login(
 async def logout(request: Request):
     email = verify_session_cookie(request.cookies.get(SESSION_COOKIE_NAME))
     if email:
-        async with await open_db() as db:
+        async with open_db() as db:
             await write_audit_log(db, request, "logout", email=email)
             await db.commit()
     resp = RedirectResponse(url="/login", status_code=302)
@@ -444,7 +446,7 @@ async def dashboard(request: Request):
     if not user_email:
         return RedirectResponse(url="/login", status_code=302)
 
-    async with await open_db() as db:
+    async with open_db() as db:
         db.row_factory = aiosqlite.Row
         acc_rows = await (
             await db.execute("SELECT * FROM telegram_accounts ORDER BY id DESC")
@@ -496,7 +498,7 @@ async def request_link_otp(
         "telegram_username": telegram_username.strip().lstrip("@"),
         "email": target_email,
     }
-    async with await open_db() as db:
+    async with open_db() as db:
         ok, msg = await create_and_send_otp(
             db=db,
             request=request,
@@ -520,7 +522,7 @@ async def confirm_link_otp(
     if not user_email:
         raise HTTPException(status_code=401, detail="Avval tizimga kiring.")
 
-    async with await open_db() as db:
+    async with open_db() as db:
         ok, msg, payload = await verify_latest_otp(db, request, email.strip().lower(), "link_telegram", otp_code)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
@@ -558,7 +560,7 @@ async def delete_account(request: Request, account_id: int):
     if not user_email:
         raise HTTPException(status_code=401, detail="Avval tizimga kiring.")
 
-    async with await open_db() as db:
+    async with open_db() as db:
         cursor = await db.execute("SELECT telegram_user_id, label FROM telegram_accounts WHERE id = ?", (account_id,))
         row = await cursor.fetchone()
         if not row:
@@ -581,7 +583,7 @@ async def recovery_request_otp(
     if not user_email:
         raise HTTPException(status_code=401, detail="Avval tizimga kiring.")
 
-    async with await open_db() as db:
+    async with open_db() as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM telegram_accounts WHERE id = ? AND is_verified = 1", (account_id,))
         acc = await cur.fetchone()
@@ -616,7 +618,7 @@ async def recovery_generate_code(
     if not user_email:
         raise HTTPException(status_code=401, detail="Avval tizimga kiring.")
 
-    async with await open_db() as db:
+    async with open_db() as db:
         ok, msg, payload = await verify_latest_otp(db, request, email.strip().lower(), "recovery_code", otp_code)
         if not ok:
             raise HTTPException(status_code=400, detail=msg)
@@ -660,7 +662,7 @@ async def consume_recovery_code(
     code_norm = recovery_code.strip().upper()
     code_hash = sha256_hex(code_norm)
 
-    async with await open_db() as db:
+    async with open_db() as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
             "SELECT * FROM recovery_codes WHERE code_hash = ? AND is_used = 0 ORDER BY id DESC LIMIT 1",
@@ -702,7 +704,7 @@ async def regenerate_backup_codes(request: Request):
 
     plain_codes: list[str] = []
     now_str = utc_iso()
-    async with await open_db() as db:
+    async with open_db() as db:
         await db.execute("DELETE FROM backup_codes")
         for idx in range(1, 9):
             raw = f"BK-{''.join(str(secrets.randbelow(10)) for _ in range(4))}-{''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(4))}"
